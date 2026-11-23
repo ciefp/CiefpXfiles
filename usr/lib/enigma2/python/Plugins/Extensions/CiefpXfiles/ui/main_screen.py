@@ -14,12 +14,13 @@ from Components.MultiContent import MultiContentEntryText, MultiContentEntryPixm
 from Screens.Screen import Screen
 from Screens.VirtualKeyBoard import VirtualKeyBoard
 from Screens.MessageBox import MessageBox
+from Screens.ChoiceBox import ChoiceBox
 from Screens.InfoBar import MoviePlayer
 from enigma import eListboxPythonMultiContent, gFont, loadPNG, RT_HALIGN_LEFT, RT_VALIGN_CENTER
 from enigma import eTimer, eServiceReference
 from Tools.LoadPixmap import LoadPixmap
 
-from ..core.recently_viewed import add_viewed_item
+from ..core.recently_viewed import add_viewed_item, get_viewed_items, remove_viewed_item
 from ..core.xtream_api import XtreamAPI
 from ..core.metadata import fetch_metadata_async, fetch_omdb_rating_async, translate_text_async
 from .settings_screen import SettingsScreen
@@ -100,7 +101,7 @@ class MainScreen(Screen):
                     foregroundColor="white" backgroundColor="#800000" halign="center" valign="center"/>
             
             <ePixmap pixmap="buttons/green.png" position="240,1005" size="35,35" alphatest="blend"/>
-            <eLabel text="LIVE" position="290,1000" size="180,45" font="Bold;28"
+            <eLabel text="WATCHLIST" position="290,1000" size="180,45" font="Bold;28"
                     foregroundColor="white" backgroundColor="#008000" halign="center" valign="center"/>
             
             <ePixmap pixmap="buttons/yellow.png" position="480,1005" size="35,35" alphatest="blend"/>
@@ -145,7 +146,7 @@ class MainScreen(Screen):
         self.player_type_vod = config.plugins.ciefpxfiles.player_type_vod.value
 
         # Widgets
-        self["title"] = Label(f"..:: CiefpXfiles - {portal.get('name', '')} ::..")
+        self["title"] = Label("..:: CiefpXfiles ::..")
         
         # Koristimo MenuList sa podrškom za sličice
         self["left_list"] = MenuList([], enableWrapAround=True, content=eListboxPythonMultiContent)
@@ -173,7 +174,7 @@ class MainScreen(Screen):
             {
                 "cancel": self.close,
                 "red": self.close,
-                "green": self.open_live_screen,
+                "green": self.on_green_button,
                 "yellow": self.open_movies_groups,
                 "blue": self.open_series_groups,
                 "ok": self.on_ok,
@@ -279,22 +280,23 @@ class MainScreen(Screen):
             items.append([("SERIES", ""), MultiContentEntryText(pos=(0, 0), size=(650, 50), font=0,
                                                                 flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER,
                                                                 text="> Series")])
-        # --- RECENTLY VIEWED ---
-        icon_recent = _get_icon_path("history.png")
-        if os.path.exists(icon_recent):
+
+        # --- WATCHLIST (Objedinjeno sa Recently Viewed) ---
+        icon_watch = _get_icon_path("history.png")
+        if os.path.exists(icon_watch):
             items.append([
-                ("RECENTLY_VIEWED", ""),
-                MultiContentEntryPixmapAlphaTest(pos=(10, 10), size=(30, 30), png=loadPNG(icon_recent)),
+                ("WATCHLIST", ""),
+                MultiContentEntryPixmapAlphaTest(pos=(10, 10), size=(30, 30), png=loadPNG(icon_watch)),
                 MultiContentEntryText(pos=(50, 0), size=(650, 50), font=0,
                                       flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER,
-                                      text="> Recently Viewed")
+                                      text="> Watchlist")
             ])
         else:
             items.append([
-                ("RECENTLY_VIEWED", ""),
+                ("WATCHLIST", ""),
                 MultiContentEntryText(pos=(0, 0), size=(650, 50), font=0,
                                       flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER,
-                                      text="> Recently Viewed")
+                                      text="> Watchlist")
             ])
 
         items.append([("", ""),
@@ -394,9 +396,88 @@ class MainScreen(Screen):
             self._update_info()
         except Exception:
             pass
+    def on_green_button(self):
+        idx = self["left_list"].getSelectedIndex()
+
+        # Na Home ekranu otvaramo Recently Viewed / Watchlist
+        if self.current_view == "HOME":
+            self.open_recently_viewed()
+            return
+
+        # Ako smo u listi filmova ili serija
+        if self.current_category is not None and idx > 0:
+            if self.current_view == "VOD" and not self.current_series:
+                if (idx - 1) < len(self.streams):
+                    s = self.streams[idx - 1]
+                    self._show_watchlist_choice("vod", s.get("stream_id"), s.get("name", "Unknown"))
+            elif self.current_view == "SERIES" and not self.current_series:
+                if (idx - 1) < len(self.streams):
+                    s = self.streams[idx - 1]
+                    self._show_watchlist_choice("series", s.get("series_id"), s.get("name", "Unknown"))
+            return
+
+        self["status"].setText("Watchlist: Select a Movie or Series first.")
+
+    def _show_watchlist_choice(self, item_type, item_id, item_name):
+        recent_items = get_viewed_items(self.portal.get("host", ""), item_type)
+        is_in_list = any(str(x.get("id")) == str(item_id) for x in recent_items)
+
+        options = []
+        if not is_in_list:
+            options.append(("Add to Watchlist", "add"))
+        else:
+            options.append(("Remove from Watchlist", "remove"))
+            options.append(("Add again (Update)", "add"))
+
+        def on_choice(choice):
+            if not choice:
+                return
+            action = choice[1]
+
+            if action == "add":
+                add_viewed_item(
+                    portal_host=self.portal.get("host", ""),
+                    item_type=item_type,
+                    item_id=item_id,
+                    item_name=item_name
+                )
+                self["status"].setText(f"Added to Watchlist: {item_name}")
+            elif action == "remove":
+                remove_viewed_item(self.portal.get("host", ""), item_type, item_id)
+                self["status"].setText(f"Removed from Watchlist: {item_name}")
+                # Ako trenutno gledamo listu, osvežavamo je da nestane stavka
+                if self.current_category == "RECENT_VOD" or self.current_category == "RECENT_SERIES":
+                    self._load_streams_for_category()
+
+        self.session.openWithCallback(
+            on_choice,
+            ChoiceBox,
+            title=f"Watchlist: {item_name}",
+            list=options
+        )
 
     def _update_info(self):
         idx = self["left_list"].getSelectedIndex()
+        # --- Ažuriranje glavnog naslova u zavisnosti od konteksta ---
+        if self.current_view == "HOME":
+            self["title"].setText("..:: CiefpXfiles ::..")
+        elif self.current_category is None:
+            if 0 < idx <= len(self.categories):
+                cat_name = self.categories[idx - 1].get('category_name', '')
+                self["title"].setText(f"..:: CiefpXfiles - {cat_name} ::..")
+            else:
+                self["title"].setText("..:: CiefpXfiles - Categories ::..")
+        elif self.current_category is not None and not self.current_series:
+            cat_name = ""
+            for cat in self.categories:
+                if str(cat.get("category_id")) == str(self.current_category):
+                    cat_name = cat.get("category_name", "")
+                    break
+            if cat_name:
+                self["title"].setText(f"..:: CiefpXfiles - {cat_name} ::..")
+            else:
+                self["title"].setText("..:: CiefpXfiles ::..")
+        # -----------------------------------------------------------------
 
         if self.current_view == "HOME":
             self._clear_info_panel()

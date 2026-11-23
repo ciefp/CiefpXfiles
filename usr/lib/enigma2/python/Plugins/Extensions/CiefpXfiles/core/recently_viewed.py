@@ -31,6 +31,7 @@ def _save_history(data):
     except Exception as e:
         print("[RecentlyViewed] Save error:", e)
 
+
 def add_viewed_item(portal_host, item_type, item_id, item_name, extra_data=None):
     if not portal_host or not item_id:
         return
@@ -69,11 +70,11 @@ def add_viewed_item(portal_host, item_type, item_id, item_name, extra_data=None)
     data[portal_host][item_type] = data[portal_host][item_type][:50]
     _save_history(data)
 
+
 def get_viewed_items(portal_host, item_type):
     data = _load_history()
     return data.get(portal_host, {}).get(item_type, [])
 
-# U recently_viewed.py, dodaj:
 def get_watched_episodes(portal_host, series_id):
     """Vraća listu gledanih epizoda za datu seriju u formatu 'sezona_epizoda'."""
     data = _load_history()
@@ -92,7 +93,6 @@ def mark_episode_watched(portal_host, series_id, season, episode):
     if "series" not in data[portal_host]:
         data[portal_host]["series"] = []
 
-    # Pronađi seriju u listi
     found = False
     for item in data[portal_host]["series"]:
         if str(item.get("id")) == str(series_id):
@@ -105,11 +105,24 @@ def mark_episode_watched(portal_host, series_id, season, episode):
             break
 
     if not found:
-        # Ako serija još nije u istoriji, dodajemo je
         data[portal_host]["series"].append({
             "id": str(series_id),
-            "name": "",  # Biće popunjeno kasnije
+            "name": "",
             "watched_episodes": [f"{season}_{episode}"]
         })
 
     _save_history(data)
+
+def remove_viewed_item(portal_host, item_type, item_id):
+    """Uklanja stavku iz istorije/watched liste."""
+    if not portal_host or not item_id:
+        return
+    data = _load_history()
+    if portal_host in data and item_type in data[portal_host]:
+        original_len = len(data[portal_host][item_type])
+        data[portal_host][item_type] = [
+            x for x in data[portal_host][item_type]
+            if str(x.get("id")) != str(item_id)
+        ]
+        if len(data[portal_host][item_type]) < original_len:
+            _save_history(data)
