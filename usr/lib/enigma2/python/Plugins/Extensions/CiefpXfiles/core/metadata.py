@@ -108,6 +108,34 @@ def fetch_metadata_async(title, media_type, callback):
 
         # 3. Uklanjamo jezičke prefikse na početku, npr. "EN - ", "FR - ", "DE - ", "SR - ", "EX-YU - " itd.
         search_title = re.sub(r'^[A-Z]{2,5}\s*-\s*', '', search_title)
+        # 3b. Uklanjamo streaming servis oznake na početku.
+        #     Formati koje pokrivamo:
+        #       4K-AMZ - Movie
+        #       4K-MAX - Movie
+        #       4K-NF - Movie
+        #       4K-D+ - Movie
+        #       AMZ - Movie
+        #       D+ - Movie
+        #       NF - Movie
+        #       P+ - Movie
+        #       PCOK - Movie
+        #       SKY - Movie
+        #       DSC+ - Movie
+        #       OSN+ - Movie
+        #     Dakle: opciono "4K-", zatim oznaka servisa, zatim razmak,
+        #     zatim crtica, zatim razmak (razmaci mogu biti i višestruki).
+        search_title = re.sub(
+            r'^(?:4K-)?(?:NF|D\+|A\+|AMZ|MAX|P\+|PCOK|SKY|DSC\+|OSN\+)\s*-\s*',
+            '',
+            search_title,
+            flags=re.IGNORECASE
+        ).strip()
+
+        # 3c. Ako je ostao vodeći separator (razmak, crtica, donja crta), ukloni ga
+        search_title = re.sub(r'^[\s\-_]+', '', search_title).strip()
+        
+        # 3d. Samostalni "4K - " prefiks (bez servisa)
+        search_title = re.sub(r'^4K\s*-\s*', '', search_title, flags=re.IGNORECASE).strip()
 
         # 4. Uklanjamo sufiksе u zagradama na kraju, npr. "[MULTI-SUB]", "[HD]", "[4K]"
         search_title = re.sub(r'\s*\[.*?\]\s*$', '', search_title).strip()
